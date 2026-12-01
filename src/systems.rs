@@ -981,6 +981,26 @@ mod test {
             GlobalTransform::from_xyz(3.0, 5.0, 0.0),
             "a frozen child didn't follow its moving parent"
         );
+
+        // An unfrozen entity spawned under frozen ones, and moved, is still propagated.
+        world.entity_mut(parent).insert(FrozenTransform);
+        schedule.run(&mut world);
+        let late = world
+            .spawn((Transform::from_xyz(0.0, 0.0, 2.0), ChildOf(child)))
+            .id();
+        schedule.run(&mut world);
+        assert_eq!(
+            *world.get::<GlobalTransform>(late).unwrap(),
+            GlobalTransform::from_xyz(3.0, 5.0, 2.0),
+            "a new child of a frozen entity wasn't propagated"
+        );
+        world.get_mut::<Transform>(late).unwrap().translation.z = 4.0;
+        schedule.run(&mut world);
+        assert_eq!(
+            *world.get::<GlobalTransform>(late).unwrap(),
+            GlobalTransform::from_xyz(3.0, 5.0, 4.0),
+            "a moved child of a frozen entity wasn't propagated"
+        );
     }
 
     #[test]

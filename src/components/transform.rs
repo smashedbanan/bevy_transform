@@ -704,11 +704,12 @@ impl Mul<Vec3> for Transform {
 )]
 pub struct TransformTreeChanged;
 
-/// emm: a promise that this entity's [`Transform`], [`ChildOf`](bevy_ecs::hierarchy::ChildOf) and
-/// [`GlobalTransform`] are set and stay as they are while it has this component, so the per-frame
-/// change scans of [`mark_dirty_trees`](crate::systems::mark_dirty_trees) and
+/// emm: a promise that this entity's own [`Transform`] and
+/// [`ChildOf`](bevy_ecs::hierarchy::ChildOf) stay as they are while it has this component, so the
+/// per-frame change scans of [`mark_dirty_trees`](crate::systems::mark_dirty_trees) and
 /// [`sync_simple_transforms`](crate::systems::sync_simple_transforms) skip it. A change to a frozen
-/// entity's own `Transform` may go unpropagated, so insert it once the entity's `GlobalTransform`
-/// has been propagated. A frozen entity still follows a moving ancestor.
+/// entity's own `Transform` may go unpropagated, so insert it once the entity's [`GlobalTransform`]
+/// has been propagated. A frozen entity still follows a moving ancestor, and an unfrozen one under
+/// it is still propagated.
 #[derive(bevy_ecs::component::Component, Clone, Copy, Debug, Default)]
 pub struct FrozenTransform;
