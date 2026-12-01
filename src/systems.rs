@@ -1,5 +1,5 @@
 use crate::{
-    components::{GlobalTransform, Transform, TransformTreeChanged},
+    components::{FrozenTransform, GlobalTransform, Transform, TransformTreeChanged},
     helper::TransformHelper,
 };
 
@@ -47,6 +47,8 @@ pub fn sync_simple_transforms(
                 Or<(Changed<Transform>, Added<GlobalTransform>)>,
                 Without<ChildOf>,
                 Without<Children>,
+                // emm: frozen entities never change, so the scan skips their whole archetypes.
+                Without<FrozenTransform>,
             ),
         >,
         Query<(Ref<Transform>, &mut GlobalTransform), (Without<ChildOf>, Without<Children>)>,
@@ -109,7 +111,14 @@ impl StaticTransformOptimizations {
 ///
 /// Configure behavior with [`StaticTransformOptimizations`].
 pub fn mark_dirty_trees(
-    changed: Query<Entity, Or<(Changed<Transform>, Changed<ChildOf>, Added<GlobalTransform>)>>,
+    // emm: frozen entities never change, so the scan skips their whole archetypes.
+    changed: Query<
+        Entity,
+        (
+            Or<(Changed<Transform>, Changed<ChildOf>, Added<GlobalTransform>)>,
+            Without<FrozenTransform>,
+        ),
+    >,
     mut orphaned: RemovedComponents<ChildOf>,
     mut transforms: Query<&mut TransformTreeChanged>,
     parents: Query<&ChildOf>,
@@ -920,6 +929,57 @@ mod test {
         assert_eq!(
             *world.get::<GlobalTransform>(children[1]).unwrap(),
             GlobalTransform::from_xyz(1.0, 0.0, 0.0) * Transform::from_xyz(0.0, 0.0, 3.0)
+        );
+    }
+
+    // emm: the frozen entities' own changes are skipped; a frozen child still follows its parent.
+    // Run with `--features multi_threaded`, as an app with Bevy's default features builds.
+    #[test]
+    fn frozen_transforms_are_left_out_of_the_change_scans() {
+        ComputeTaskPool::get_or_init(TaskPool::default);
+        let mut world = World::default();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(
+            (
+                mark_dirty_trees,
+                sync_simple_transforms,
+                propagate_parent_transforms,
+            )
+                .chain(),
+        );
+        world.insert_resource(StaticTransformOptimizations::default());
+        let lone = world.spawn(Transform::from_xyz(1.0, 0.0, 0.0)).id();
+        let parent = world.spawn(Transform::from_xyz(1.0, 0.0, 0.0)).id();
+        let child = world
+            .spawn((Transform::from_xyz(0.0, 2.0, 0.0), ChildOf(parent)))
+            .id();
+        schedule.run(&mut world);
+        world.entity_mut(lone).insert(FrozenTransform);
+        world.entity_mut(child).insert(FrozenTransform);
+        schedule.run(&mut world);
+
+        world.get_mut::<Transform>(lone).unwrap().translation.x = 5.0;
+        world.get_mut::<Transform>(child).unwrap().translation.y = 5.0;
+        schedule.run(&mut world);
+        assert_eq!(
+            *world.get::<GlobalTransform>(lone).unwrap(),
+            GlobalTransform::from_xyz(1.0, 0.0, 0.0),
+            "a frozen root's change was synced"
+        );
+        // The serial propagation walks every tree whatever `mark_dirty_trees` marked.
+        #[cfg(feature = "multi_threaded")]
+        assert_eq!(
+            *world.get::<GlobalTransform>(child).unwrap(),
+            GlobalTransform::from_xyz(1.0, 2.0, 0.0),
+            "a frozen child's change was propagated"
+        );
+
+        world.get_mut::<Transform>(parent).unwrap().translation.x = 3.0;
+        schedule.run(&mut world);
+        assert_eq!(
+            *world.get::<GlobalTransform>(child).unwrap(),
+            GlobalTransform::from_xyz(3.0, 5.0, 0.0),
+            "a frozen child didn't follow its moving parent"
         );
     }
 
